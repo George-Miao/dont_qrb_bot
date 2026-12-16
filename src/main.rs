@@ -11,7 +11,7 @@ use frankenstein::{
     AsyncTelegramApi,
     input_file::FileUpload,
     methods::{GetStickerSetParams, GetUpdatesParams, SendStickerParams},
-    response::ErrorResponse,
+    response::{ErrorResponse, MethodResponse},
     types::ReplyParameters,
     updates::UpdateContent,
 };
@@ -23,6 +23,26 @@ struct Bot {
     api_url: String,
     client: Client,
     timeout: Duration,
+}
+
+// Frankenstein's StickerSet still requires the removed contains_masks field.
+#[derive(serde::Deserialize)]
+struct StickerSet {
+    stickers: Vec<Sticker>,
+}
+
+#[derive(serde::Deserialize)]
+struct Sticker {
+    file_id: String,
+}
+
+impl Bot {
+    async fn load_stickers(&self, name: &str) -> Result<Vec<Sticker>, Error> {
+        let params = GetStickerSetParams::builder().name(name).build();
+        let response: MethodResponse<StickerSet> =
+            self.request("getStickerSet", Some(params)).await?;
+        Ok(response.result.stickers)
+    }
 }
 
 enum Error {
@@ -166,23 +186,18 @@ async fn main() {
 
     // Get the sticker set
     let sticker_set_name = "qrb_by_fStikBot";
-    let sticker_set_params = GetStickerSetParams::builder()
-        .name(sticker_set_name)
-        .build();
-
-    let sticker_set = match bot.get_sticker_set(&sticker_set_params).await {
-        Ok(response) => response.result,
+    let stickers = match bot.load_stickers(sticker_set_name).await {
+        Ok(stickers) => stickers,
         Err(e) => {
             eprintln!("Failed to get sticker set: {:?}", e);
             return;
         }
     };
 
-    let stickers = sticker_set
-        .stickers
-        .into_iter()
-        .map(|s| s.file_id)
-        .collect::<Vec<_>>();
+    if stickers.is_empty() {
+        eprintln!("Sticker set '{sticker_set_name}' is empty");
+        return;
+    }
     eprintln!(
         "Loaded {} stickers from set '{}'",
         stickers.len(),
@@ -232,9 +247,9 @@ async fn main() {
             // Check if message contains keywords
             if text.contains("qrb") || text.contains("去日本") {
                 // Select a random sticker
-                let sticker_id = stickers
+                let sticker = stickers
                     .choose(&mut rng)
-                    .expect("The sticker set should not be empty");
+                    .expect("The sticker set was checked at startup");
 
                 // Send the sticker
                 let send_params = SendStickerParams::builder()
@@ -245,7 +260,7 @@ async fn main() {
                             .allow_sending_without_reply(true)
                             .build(),
                     )
-                    .sticker(FileUpload::String(sticker_id.clone()))
+                    .sticker(FileUpload::String(sticker.file_id.clone()))
                     .build();
 
                 if let Err(e) = bot.send_sticker(&send_params).await {
