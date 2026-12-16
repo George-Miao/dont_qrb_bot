@@ -8,6 +8,33 @@ use compio::{
 
 use super::*;
 
+#[test]
+fn error_display_includes_retry_delay() {
+    for description in ["Too Many Requests", "Too Many Requests: retry after 17"] {
+        let error = Error::Api(ErrorResponse {
+            ok: false,
+            error_code: 429,
+            description: description.into(),
+            parameters: Some(frankenstein::response::ResponseParameters {
+                migrate_to_chat_id: None,
+                retry_after: Some(17),
+            }),
+        });
+        let log = format!("{error:?}");
+        assert!(log.contains("429"));
+        assert!(log.contains(description));
+        assert_eq!(log.matches("retry after 17").count(), 1);
+    }
+}
+
+#[test]
+fn error_display_omits_request_url() {
+    let url = "https://example.invalid/private/path".parse().unwrap();
+    let error = Error::Client(cyper::Error::InvalidUrl(url));
+    assert_eq!(error.to_string(), "invalid Telegram API URL");
+    assert_eq!(format!("{error:?}"), "invalid Telegram API URL");
+}
+
 #[compio::test]
 async fn stalled_poll_releases_request() {
     check_recovery(false).await;
