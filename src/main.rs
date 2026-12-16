@@ -25,22 +25,36 @@ struct Bot {
     timeout: Duration,
 }
 
-#[derive(Debug)]
 enum Error {
     Client(cyper::Error),
     Api(ErrorResponse),
 }
 
+impl std::fmt::Debug for Error {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Display::fmt(self, f)
+    }
+}
+
 impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            // The request URL contains the bot token.
+            Self::Client(cyper::Error::InvalidUrl(_)) => f.write_str("invalid Telegram API URL"),
             Self::Client(error) => error.fmt(f),
             Self::Api(error) => {
-                write!(
-                    f,
-                    "Telegram error {}: {}",
-                    error.error_code, error.description
-                )
+                write!(f, "Telegram error {}", error.error_code)?;
+                if let Some(delay) = error.parameters.and_then(|params| params.retry_after) {
+                    let reported = error
+                        .description
+                        .rsplit_once("retry after ")
+                        .and_then(|(_, text)| text.split_whitespace().next())
+                        .and_then(|seconds| seconds.parse::<u16>().ok());
+                    if reported != Some(delay) {
+                        write!(f, " (retry after {delay}s)")?;
+                    }
+                }
+                write!(f, ": {}", error.description)
             }
         }
     }
