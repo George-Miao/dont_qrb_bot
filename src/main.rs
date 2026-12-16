@@ -113,6 +113,14 @@ impl AsyncTelegramApi for Bot {
     }
 }
 
+fn poll_delay(error: &Error) -> Duration {
+    let retry_after = match error {
+        Error::Api(error) => error.parameters.as_ref().and_then(|p| p.retry_after),
+        Error::Client(_) => None,
+    };
+    Duration::from_secs(retry_after.map_or(1, u64::from).max(1))
+}
+
 fn curr_time() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -183,7 +191,7 @@ async fn main() {
             Ok(response) => response.result,
             Err(e) => {
                 eprintln!("Failed to get updates: {:?}", e);
-                compio::time::sleep(std::time::Duration::from_secs(1)).await;
+                compio::time::sleep(poll_delay(&e)).await;
                 continue;
             }
         };

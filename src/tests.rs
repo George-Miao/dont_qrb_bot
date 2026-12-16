@@ -23,6 +23,7 @@ async fn rejected_poll_reports_telegram_error() {
     for status in ["409 Conflict", "200 OK"] {
         let body = r#"{"ok":false,"error_code":409,"description":"Conflict: terminated by other getUpdates request; make sure that only one bot instance is running"}"#;
         let error = rejected_poll(status, body).await;
+        assert_eq!(poll_delay(&error), Duration::from_secs(1));
         let Error::Api(error) = error else {
             panic!("Expected a Telegram error, got {error:?}");
         };
@@ -36,8 +37,9 @@ async fn rejected_poll_reports_telegram_error() {
 
 #[compio::test]
 async fn rate_limit_retains_retry_delay() {
-    let body = r#"{"ok":false,"error_code":429,"description":"Too Many Requests: retry after 17","parameters":{"retry_after":17}}"#;
+    let body = r#"{"ok":false,"error_code":429,"description":"Too Many Requests: retry after 3","parameters":{"retry_after":17}}"#;
     let error = rejected_poll("429 Too Many Requests", body).await;
+    assert_eq!(poll_delay(&error), Duration::from_secs(17));
     let Error::Api(error) = error else {
         panic!("Expected a Telegram error, got {error:?}");
     };
@@ -46,8 +48,16 @@ async fn rate_limit_retains_retry_delay() {
 }
 
 #[compio::test]
+async fn zero_retry_delay_still_throttles_polling() {
+    let body = r#"{"ok":false,"error_code":429,"description":"Too Many Requests","parameters":{"retry_after":0}}"#;
+    let error = rejected_poll("429 Too Many Requests", body).await;
+    assert_eq!(poll_delay(&error), Duration::from_secs(1));
+}
+
+#[compio::test]
 async fn missing_success_result_remains_a_decode_error() {
     let error = rejected_poll("200 OK", r#"{"ok":true}"#).await;
+    assert_eq!(poll_delay(&error), Duration::from_secs(1));
     assert!(
         matches!(error, Error::Client(cyper::Error::Json(_))),
         "{error:?}"
