@@ -91,7 +91,37 @@ async fn missing_success_result_remains_a_decode_error() {
     );
 }
 
+#[compio::test]
+async fn loads_stickers_without_contains_masks() {
+    let body = r#"{"ok":true,"result":{
+        "name":"sample","title":"Sample","sticker_type":"regular",
+        "stickers":[{
+            "file_id":"sendable-id","file_unique_id":"unique-id","type":"regular",
+            "width":512,"height":512,"is_animated":false,"is_video":false
+        }]
+    }}"#;
+    let stickers = with_response("getStickerSet", "200 OK", body, async |bot| {
+        bot.load_stickers("sample").await.unwrap()
+    })
+    .await;
+    assert_eq!(stickers[0].file_id, "sendable-id");
+}
+
 async fn rejected_poll(status: &'static str, body: &'static str) -> Error {
+    with_response("getUpdates", status, body, async |bot| {
+        bot.get_updates(&GetUpdatesParams::builder().build())
+            .await
+            .expect_err("The response must be rejected")
+    })
+    .await
+}
+
+async fn with_response<T>(
+    method: &'static str,
+    status: &'static str,
+    body: &'static str,
+    request: impl AsyncFnOnce(&Bot) -> T,
+) -> T {
     timeout(Duration::from_secs(2), async {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let bot = Bot {
@@ -101,7 +131,7 @@ async fn rejected_poll(status: &'static str, body: &'static str) -> Error {
         };
         let server = compio::runtime::spawn(async move {
             let (mut stream, _) = listener.accept().await.unwrap();
-            read_request(&mut stream, "getUpdates").await;
+            read_request(&mut stream, method).await;
             stream
                 .write_all(format!(
                     "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
@@ -112,12 +142,9 @@ async fn rejected_poll(status: &'static str, body: &'static str) -> Error {
                 .unwrap();
         });
 
-        let error = bot
-            .get_updates(&GetUpdatesParams::builder().build())
-            .await
-            .expect_err("The response must be rejected");
+        let result = request(&bot).await;
         server.await.unwrap();
-        error
+        result
     })
     .await
     .unwrap()
